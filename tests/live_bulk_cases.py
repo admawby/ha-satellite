@@ -10,6 +10,7 @@ from typing import Callable
 import aiohttp
 
 from hasat import bulk as bulk_mod
+from hasat.ha_bridge import update_status
 
 
 async def run_live(check: Callable[[bool, str], None], http: aiohttp.ClientSession, ui: str, mgr, sat) -> None:
@@ -138,6 +139,47 @@ async def run_bulk(check: Callable[[bool, str], None], http: aiohttp.ClientSessi
             check((await r.json())["bulk"]["dismissed"] is True, "bulk: dismissal is remembered by the add-on (survives reloads)")
         async with http.post(f"{ui}/api/bulk-update/dismiss", json={"id": "nope"}) as r:
             check(r.status == 404, "bulk: dismissing an unknown job is rejected")
+
+        # One broken repository: apt-get update exits 100, the rest must still be upgraded.
+        async def bulk_packages():
+            async with http.post(f"{ui}/api/bulk-update", json={"scope": "packages", "satellites": [sat.id]}) as r:
+                job = await r.json()
+            for _ in range(150):
+                if not job["running"]:
+                    break
+                await asyncio.sleep(0.2)
+                async with http.get(f"{ui}/api/bulk-update") as r:
+                    job = await r.json()
+            return job["satellites"][0]["steps"][0]
+
+        codes = {"update": 100}
+        cmds: list = []
+
+        async def broken_apt(*cmd, timeout=1800):
+            verb = next(c for c in cmd if c in ("update", "upgrade", "full-upgrade", "autoremove"))
+            cmds.append(verb)
+            rc = codes.get(verb, 0)
+            agent.updater.state["log"] += ["$ " + " ".join(cmd)] + ([f"E: {verb} failed to work"] if rc else [])
+            return rc
+
+        agent.updater._run = broken_apt
+        step = await bulk_packages()
+        check("upgrade" in cmds or "full-upgrade" in cmds, "updates: a broken repository does not block the upgrade")
+        check(step["state"] == "done" and "E: " not in step["detail"] and "update failed to work" in step["detail"],
+              f"updates: the broken repository is reported ({step['detail']})")
+        check(update_status(agent.updater.status()) == "update failed to work", "updates: HA sensor shows the repository error")
+        codes.update({"update": 0, "upgrade": 100, "full-upgrade": 100})
+        step = await bulk_packages()
+        check(step["state"] == "failed" and "upgrade failed to work" in step["detail"], "updates: a failed upgrade shows apt's error")
+        codes.clear()
+        await agent.updater.check()
+        check("upgrade failed to work" in update_status(agent.updater.status()), "updates: a later check keeps the upgrade error")
+        step = await bulk_packages()
+        check(step["state"] == "done" and update_status(agent.updater.status()) == "ok", "updates: a good upgrade clears the errors")
+        codes["update"] = -1
+        cmds.clear()
+        step = await bulk_packages()
+        check(step["state"] == "failed" and cmds == ["update"], "updates: a timed-out refresh does not start an upgrade")
     finally:
         agent.updater._run, agent.updater._list_upgradable = real_run, real_list
         agent.docker.update = orig_update

@@ -247,7 +247,7 @@ def build_ui_app(mgr: "Manager") -> web.Application:
             agent = await mgr.client.ws_connect(sat, "/api/terminal")
         except (aiohttp.ClientError, OSError, asyncio.TimeoutError) as err:
             reason = ("no answer within 15 s (device off, IP changed, or firewall?)"
-                      if isinstance(err, asyncio.TimeoutError) else str(err))
+                      if isinstance(err, asyncio.TimeoutError) else mgr.client.error_text(sat, err))
             _LOGGER.warning("Terminal: cannot reach %s: %s", sat.name, reason)
             await browser.send_bytes(f"\x1b[31mCannot reach {sat.name}: {reason}\x1b[0m\r\n".encode())
             await browser.close(code=4502, message=b"satellite unreachable")

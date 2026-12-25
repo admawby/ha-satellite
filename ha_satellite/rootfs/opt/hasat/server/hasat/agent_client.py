@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import io
 import logging
+import socket
 import ssl
 import tarfile
 from contextlib import asynccontextmanager
@@ -12,6 +13,7 @@ from pathlib import Path
 from typing import Any
 
 import aiohttp
+from aiohttp.abc import AbstractResolver
 
 from .store import Satellite
 
@@ -41,22 +43,50 @@ def build_agent_bundle(src: Path) -> bytes:
     return buf.getvalue()
 
 
+class _SatelliteResolver(AbstractResolver):
+    """Resolves a satellite id to the device's address."""
+
+    def __init__(self) -> None:
+        self.hosts: dict[str, str] = {}
+        self._dns = aiohttp.ThreadedResolver()
+
+    async def resolve(self, host: str, port: int = 0, family: int = socket.AF_UNSPEC) -> list:
+        found = await self._dns.resolve(self.hosts.get(host, host), port, socket.AF_UNSPEC)
+        # Older aiohttp verifies the certificate against this name, so it must stay the id.
+        return [{**entry, "hostname": host} for entry in found]
+
+    async def close(self) -> None:
+        await self._dns.close()
+
+
 class AgentClient:
     def __init__(self, ssl_ctx: ssl.SSLContext) -> None:
         self._ssl = ssl_ctx
         self._session: aiohttp.ClientSession | None = None
+        self._resolver: _SatelliteResolver | None = None
 
     async def start(self) -> None:
-        self._session = aiohttp.ClientSession(connector=aiohttp.TCPConnector(ssl=self._ssl, limit=50))
+        self._resolver = _SatelliteResolver()
+        self._session = aiohttp.ClientSession(connector=aiohttp.TCPConnector(
+            ssl=self._ssl, limit=50, resolver=self._resolver, use_dns_cache=False))
 
     async def close(self) -> None:
         if self._session:
             await self._session.close()
 
+    def base_url(self, sat: Satellite) -> str:
+        """Names the satellite id, which TLS verifies; the resolver supplies the address.
+
+        The aiohttp that Alpine ships has no server_hostname in ws_connect(), and in request()
+        it reuses pooled connections without comparing it, so a wrong id could go unnoticed.
+        """
+        assert self._resolver is not None
+        self._resolver.hosts[sat.id] = sat.host
+        return f"https://{sat.id}:{sat.port}"
+
     @staticmethod
-    def base_url(sat: Satellite) -> str:
-        host = f"[{sat.host}]" if ":" in sat.host else sat.host
-        return f"https://{host}:{sat.port}"
+    def error_text(sat: Satellite, err: Exception) -> str:
+        return str(err).replace(f"host {sat.id}:", f"host {sat.host}:") or err.__class__.__name__
 
     async def request(
         self,
@@ -78,7 +108,6 @@ class AgentClient:
                 json=json,
                 data=data,
                 params=params,
-                server_hostname=sat.id,
                 timeout=aiohttp.ClientTimeout(total=timeout),
             ) as resp:
                 ctype = resp.headers.get("Content-Type", "")
@@ -90,7 +119,7 @@ class AgentClient:
         except aiohttp.ClientConnectorCertificateError as err:
             raise AgentError(f"certificate rejected: {err.certificate_error}") from err
         except (aiohttp.ClientError, TimeoutError) as err:
-            raise AgentError(str(err) or err.__class__.__name__) from err
+            raise AgentError(self.error_text(sat, err)) from err
 
     @asynccontextmanager
     async def raw(self, sat: Satellite, method: str, path: str, *, params: dict | None = None, data=None):
@@ -98,17 +127,17 @@ class AgentClient:
         assert self._session is not None
         try:
             async with self._session.request(
-                method, self.base_url(sat) + path, params=params, data=data, server_hostname=sat.id,
+                method, self.base_url(sat) + path, params=params, data=data,
                 timeout=aiohttp.ClientTimeout(total=None, sock_connect=15, sock_read=600),
             ) as resp:
                 yield resp
         except (aiohttp.ClientError, TimeoutError) as err:
-            raise AgentError(str(err) or err.__class__.__name__) from err
+            raise AgentError(self.error_text(sat, err)) from err
 
     async def ws_connect(self, sat: Satellite, path: str, timeout: float = 15) -> aiohttp.ClientWebSocketResponse:
         """Open a WebSocket to the agent; fail fast instead of hanging on an unreachable host."""
         assert self._session is not None
         return await asyncio.wait_for(
-            self._session.ws_connect(self.base_url(sat) + path, server_hostname=sat.id, heartbeat=30),
+            self._session.ws_connect(self.base_url(sat) + path, heartbeat=30),
             timeout,
         )

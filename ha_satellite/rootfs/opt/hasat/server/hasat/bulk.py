@@ -176,7 +176,10 @@ class BulkUpdates:
             step.detail = "an update was already running; following it"
         result = await self._follow(sat, "/api/updates", lambda d: d)
         outcome = result.get("last_result") or "finished"
-        step.state = "failed" if "fail" in outcome else "done"
+        if "upgrade_error" in result:
+            step.state = "failed" if result["upgrade_error"] else "done"
+        else:  # agents before 0.12.2
+            step.state = "failed" if "fail" in outcome else "done"
         step.detail = outcome + (" (reboot required)" if result.get("reboot_required") else "")
 
     async def _docker(self, sat: "Satellite", step: Step) -> None:

@@ -478,6 +478,7 @@ function satCard(s) {
   else if (s.status === "agent_down") chips.push(`<span class="chip agent"${hx(s, "connection")} title="${esc((s.reach || {}).reason || s.last_error)}">agent not responding · device up</span>`);
   else if (!s.online) chips.push(`<span class="chip bad"${hx(s, "connection")}>offline${s.reach ? " · no ping" : s.last_error ? " · " + esc(s.last_error.slice(0, 60)) : ""}</span>`);
   if (upd.available) chips.push(`<span class="chip warn"${hx(s, "updates_available")}>${upd.available} update${upd.available > 1 ? "s" : ""}</span>`);
+  if (upd.upgrade_error || upd.repo_error) chips.push(`<span class="chip warn" title="${esc(upd.upgrade_error || upd.repo_error)}">update error</span>`);
   if (upd.reboot_required) chips.push(`<span class="chip warn"${hx(s, "reboot_required")}>reboot required</span>`);
   if (thr.under_voltage_now) chips.push(`<span class="chip bad"${hx(s, "under_voltage")}>under-voltage</span>`);
   if (thr.throttled_now) chips.push(`<span class="chip bad"${hx(s, "throttled")}>throttled</span>`);
@@ -1138,7 +1139,9 @@ async function tabUpdates(el) {
     $("#u-status").innerHTML = `${u.running ? `<span class="warn">Running: ${esc(u.running)}…</span><br>` : ""}
       <b>${u.available ?? "?"}</b> package update(s) available<br>
       Last check: ${fmtAgo(u.last_check)} · Last upgrade: ${fmtAgo(u.last_upgrade)}<br>
-      ${u.last_result ? `Result: ${esc(u.last_result)}<br>` : ""}${u.reboot_required ? '<span class="warn">A reboot is required to finish updating.</span>' : ""}`;
+      ${u.last_result ? `Result: ${esc(u.last_result)}<br>` : ""}
+      ${u.upgrade_error ? `<span class="warn">Last upgrade failed: ${esc(u.upgrade_error)}</span><br>` : ""}
+      ${u.repo_error ? `<span class="warn">Repository error: ${esc(u.repo_error)}</span><br>` : ""}${u.reboot_required ? '<span class="warn">A reboot is required to finish updating.</span>' : ""}`;
     $("#u-reboot").hidden = !u.reboot_required;
     $("#u-check").disabled = $("#u-apply").disabled = !!u.running;
     $("#u-pkgs").innerHTML = u.packages && u.packages.length

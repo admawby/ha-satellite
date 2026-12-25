@@ -238,6 +238,12 @@ async def main() -> None:
     except Exception as err:  # noqa: BLE001
         ok = "certificate" in str(err).lower() or "hostname" in str(err).lower()
     check(ok, "manager refuses an agent whose id does not match")
+    try:
+        await (await mgr.client.ws_connect(impostor, "/api/terminal")).close()
+        ok = False
+    except aiohttp.ClientConnectorCertificateError:
+        ok = True
+    check(ok, "terminal refuses an agent whose id does not match")
 
     print("ui api (ingress)")
     ui = f"http://127.0.0.1:{ui_port}"

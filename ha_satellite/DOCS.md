@@ -183,7 +183,7 @@ When the add-on switches from plain states to MQTT, the new entities keep the sa
 entity IDs and therefore their history.
 
 - Sensors: CPU temperature, CPU usage, memory usage, disk usage, load (1m),
-  last boot, package updates, agent version, IP address
+  last boot, package updates, package update status (`ok` or apt's error), agent version, IP address
 - Binary sensors: throttled, under-voltage, reboot required
 - Buttons: reboot, check for updates, install updates
 
@@ -276,6 +276,9 @@ Each satellite has its own schedule (**Updates** tab): enable/disable, start tim
 of the two-hour maintenance window, days of the week, `full-upgrade`, `autoremove`
 and **reboot automatically when required**. The update count is refreshed every
 six hours and the output of the last run is kept.
+
+If one package repository is broken, packages from the others are still installed. The
+error is shown on the **Updates** tab and in the **Package update status** sensor.
 
 ## Docker containers
 
