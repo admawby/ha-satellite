@@ -36,6 +36,8 @@ class Updater:
             "last_check": None,
             "last_upgrade": None,
             "last_result": None,
+            "repo_error": None,     # from the latest `apt-get update`
+            "upgrade_error": None,  # from the latest upgrade run; a later check does not clear it
             "last_window": None,
             "running": None,
             "log": [],
@@ -81,6 +83,22 @@ class Updater:
             return -1
         return proc.returncode or 0
 
+    def _errors(self) -> str:
+        """apt's own error lines (E: ...) from the command that ran last."""
+        found: List[str] = []
+        for line in reversed(self.state["log"]):
+            if line.startswith("$ "):
+                break
+            if line.startswith(("E: ", "!! ")):
+                found.insert(0, line[3:].strip())
+        return "; ".join(found)
+
+    async def _refresh(self) -> int:
+        """apt-get update; remembers why it failed."""
+        rc = await self._run("apt-get", "update", "-q", timeout=600)
+        self.state["repo_error"] = None if rc == 0 else self._errors() or f"apt-get update exited {rc}"
+        return rc
+
     async def _list_upgradable(self) -> List[Dict[str, str]]:
         try:
             proc = await asyncio.create_subprocess_exec(
@@ -107,11 +125,11 @@ class Updater:
         async with self._lock:
             self.state["running"] = "check"
             self.state["log"] = []
-            rc = await self._run("apt-get", "update", "-q", timeout=600)
+            rc = await self._refresh()
             pkgs = await self._list_upgradable()
             self.state.update(
                 available=len(pkgs), packages=pkgs, last_check=time.time(), running=None,
-                last_result="check ok" if rc == 0 else f"apt-get update failed ({rc})",
+                last_result="check ok" if rc == 0 else f"apt-get update failed: {self.state['repo_error']}",
             )
             self._save()
         return self.status()
@@ -123,16 +141,26 @@ class Updater:
         async with self._lock:
             self.state["running"] = "upgrade"
             self.state["log"] = []
-            rc = await self._run("apt-get", "update", "-q", timeout=600)
+            rc = await self._refresh()
             verb = "full-upgrade" if settings.get("full_upgrade") else "upgrade"
-            if rc == 0:
+            error = self.state["repo_error"]
+            # 100 is apt's own error status, usually one broken repository. The others were still
+            # refreshed, so their packages can be installed.
+            if rc in (0, 100):
                 rc = await self._run("apt-get", "-y", "-q", *DPKG_OPTS, verb)
+                error = None if rc == 0 else self._errors() or f"apt-get {verb} exited {rc}"
             if rc == 0 and settings.get("autoremove"):
                 await self._run("apt-get", "-y", "-q", "autoremove", "--purge")
+            if error:
+                result = f"upgrade failed: {error}"
+            elif self.state["repo_error"]:
+                result = f"upgrade ok, but a repository has errors: {self.state['repo_error']}"
+            else:
+                result = "upgrade ok"
             pkgs = await self._list_upgradable()
             self.state.update(
                 available=len(pkgs), packages=pkgs, last_check=time.time(), last_upgrade=time.time(),
-                running=None, last_result="upgrade ok" if rc == 0 else f"upgrade failed ({rc})",
+                running=None, last_result=result, upgrade_error=error,
             )
             self._save()
         return self.status()

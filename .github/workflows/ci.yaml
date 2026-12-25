@@ -24,14 +24,19 @@ jobs:
       - run: shellcheck -x ha_satellite/rootfs/opt/hasat/agent/install.sh ha_satellite/rootfs/opt/hasat/agent/container/run.sh ha_satellite/rootfs/opt/hasat/agent/container/start.sh .github/scripts/docker-mirror.sh
 
   python:
-    name: Python tests
+    name: Python tests (aiohttp ${{ matrix.aiohttp }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        # 3.9.3 is what Alpine 3.20 (build.yaml) installs in the add-on.
+        aiohttp: ["==3.9.3", ">=3.9.3"]
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-python@v5
         with:
           python-version: "3.12"
-      - run: pip install aiohttp cryptography asyncssh paho-mqtt psutil
+      - run: pip install "aiohttp${{ matrix.aiohttp }}" cryptography asyncssh paho-mqtt psutil
       - run: python -m compileall -q ha_satellite/rootfs/opt/hasat
       - run: python tests/test_e2e.py
 
@@ -66,7 +71,7 @@ jobs:
 
   build:
     name: Build ${{ matrix.arch }}
-    runs-on: ubuntu-latest
+    runs-on: ubuntu-24.04  # 26.04 dropped qemu-user-static
     strategy:
       fail-fast: false
       matrix:

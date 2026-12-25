@@ -59,6 +59,7 @@ SENSORS: list[Entity] = [
            icon="mdi:upload-network-outline", precision=2, category="diagnostic"),
     Entity("boot_time", "Last boot", device_class="timestamp", category="diagnostic"),
     Entity("updates_available", "Package updates", icon="mdi:package-up", state_class="measurement", feature="updates"),
+    Entity("update_status", "Package update status", icon="mdi:package-check", category="diagnostic", feature="updates"),
     Entity("docker_updates", "Container updates", icon="mdi:docker", state_class="measurement", feature="docker"),
     Entity("containers_running", "Containers running", icon="mdi:docker", state_class="measurement", feature="docker"),
     Entity("agent_version", "Agent version", icon="mdi:tag", category="diagnostic"),
@@ -136,6 +137,13 @@ def entities_for(sat: Satellite) -> list[Entity]:
     return [e for e in SENSORS if e.feature in feats] + dynamic_entities(sat)
 
 
+def update_status(upd: dict[str, Any]) -> str | None:
+    """"ok" or apt's error, within Home Assistant's 255-character state limit."""
+    if upd.get("last_check") is None:
+        return None
+    return (upd.get("upgrade_error") or upd.get("repo_error") or "ok")[:255]
+
+
 def flatten(sat: Satellite) -> dict[str, Any]:
     """Map raw agent metrics onto the entity keys above."""
     m = sat.metrics or {}
@@ -169,6 +177,7 @@ def flatten(sat: Satellite) -> dict[str, Any]:
         "load_1": load[0],
         "boot_time": m.get("boot_time_iso"),
         "updates_available": upd.get("available"),
+        "update_status": update_status(upd),
         "docker_updates": dock.get("updates_available") if dock.get("available") else None,
         "containers_running": dock.get("running") if dock.get("available") else None,
         "agent_version": m.get("agent_version"),

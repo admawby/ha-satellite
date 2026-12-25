@@ -1,5 +1,19 @@
 # Changelog
 
+## 0.12.2
+
+- **Fix: one broken package repository no longer blocks every update.** `apt-get update` fails
+  when any repository does, and the upgrade was then skipped; packages from the working
+  repositories are now installed, and the broken repository is reported
+- **The reason for a failed update is shown**: apt's own error on the Updates tab, on the
+  satellite's tile and in bulk updates, instead of only "failed (100)"
+- New Home Assistant sensor **Package update status**: `ok`, or the error
+- **Fix: the web terminal did not open** (`unexpected keyword argument 'server_hostname'`) with
+  the aiohttp version the add-on ships
+- **Security: the satellite's identity is verified on every connection.** With that aiohttp
+  version, a connection already open to the same address and port was reused without comparing
+  the certificate to the expected satellite
+
 ## 0.12.1
 
 - Graphics card shows **what is using each NVIDIA GPU**: process, VRAM, and the Docker container

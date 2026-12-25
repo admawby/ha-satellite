@@ -170,8 +170,8 @@ class PKI:
         ctx.minimum_version = ssl.TLSVersion.TLSv1_2
         ctx.load_verify_locations(cafile=str(self.ca_cert_path))
         ctx.load_cert_chain(str(self.ctl_cert_path), str(self.ctl_key_path))
-        # Agents are addressed by IP (which DHCP may change), so AgentClient passes
-        # server_hostname=<satellite id> and TLS verifies the id in the agent's SAN.
+        # Agents are addressed by IP (which DHCP may change), so AgentClient connects to
+        # https://<satellite id> and TLS verifies the id in the agent's SAN.
         ctx.check_hostname = True
         ctx.verify_mode = ssl.CERT_REQUIRED
         return ctx
